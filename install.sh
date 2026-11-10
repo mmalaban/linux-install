@@ -6,11 +6,12 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 DRY_RUN=false
+MIGRATE_CONFIGS=false
 LATEX_INSTALL="none"
 LATEX_INSTALL_EXPLICIT=""
 
 usage() {
-    echo "Usage: sudo $0 [-n] [--latex-min-install|--latex-full-install]"
+    echo "Usage: sudo $0 [-n] [--migrate-configs] [--latex-min-install|--latex-full-install]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -33,6 +34,9 @@ while [[ $# -gt 0 ]]; do
             fi
             LATEX_INSTALL_EXPLICIT="full"
             LATEX_INSTALL="full"
+            ;;
+        --migrate-configs)
+            MIGRATE_CONFIGS=true
             ;;
         --)
             shift
@@ -66,6 +70,63 @@ run_cmd() {
     fi
 }
 
+link_config() {
+    local name="$1"
+    local source="$REPO_DIR/config/$name"
+    local destination="$USER_HOME/.config/$name"
+    link_path "$source" "$destination" directory
+}
+
+link_bashrc_file() {
+    local name="$1"
+    local source="$REPO_DIR/config/bashrc.d/$name"
+    local destination="$USER_HOME/.bashrc.d/$name"
+    link_path "$source" "$destination" file
+}
+
+link_path() {
+    local source="$1"
+    local destination="$2"
+    local kind="$3"
+    local backup="${destination}.backup.$(date +%Y%m%d-%H%M%S)"
+
+    if [[ ( "$kind" == directory && ! -d "$source" ) || ( "$kind" == file && ! -f "$source" ) ]]; then
+        echo "Error: Missing config source: $source" >&2
+        return 1
+    fi
+    if [[ -L "$destination" ]]; then
+        if [[ "$(readlink -f "$destination")" == "$(readlink -f "$source")" ]]; then
+            echo "[SKIP] '$destination' already links to repository config."
+            return 0
+        fi
+        echo "Error: '$destination' is a symlink to a different target; refusing to replace it." >&2
+        return 1
+    fi
+    if [[ -e "$destination" ]]; then
+        if [[ "$MIGRATE_CONFIGS" != true ]]; then
+            echo "Error: '$destination' already exists. Re-run with --migrate-configs to back it up and link repository config." >&2
+            return 1
+        fi
+        echo "[BACKUP] '$destination' -> '$backup'"
+        run_cmd mv -- "$destination" "$backup" || return 1
+    fi
+    run_cmd mkdir -p "$(dirname "$destination")" || return 1
+    echo "[LINK] '$destination' -> '$source'"
+    run_cmd ln -s -- "$source" "$destination"
+}
+
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+REPO_DIR="$SCRIPT_DIR"
+if [[ -n "$SUDO_USER" ]]; then
+    USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+else
+    USER_HOME="$(getent passwd root | cut -d: -f6)"
+fi
+if [[ -z "$USER_HOME" ]]; then
+    echo "Error: Could not determine target user's home directory." >&2
+    exit 1
+fi
+
 # --- Setup repo for VS Code ----
 sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc &&
 echo -e "[code]\nname=Visual Studio Code\nbaseurl=https://packages.microsoft.com/yumrepos/vscode\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\ngpgkey=https://packages.microsoft.com/keys/microsoft.asc" | sudo tee /etc/yum.repos.d/vscode.repo > /dev/null
@@ -97,12 +158,12 @@ apps=(
     "diffstat"
     "doxygen"
     "dtc"
+    "eza"
     "fastfetch"
     "flex"
     "fzf"
     "gcc-c++"
     "gettext"
-    "git"
     "git-lfs"
     "gperf"
     "indent"
@@ -273,6 +334,8 @@ flatpak_apps=(
     "com.obsproject.Studio"
     "com.super_productivity.SuperProductivity"
     "md.obsidian.Obsidian"
+    "com.rustdesk.RustDesk"
+    "org.onlyoffice.desktopeditors"
     "org.localsend.localsend_app"
     "org.telegram.desktop"
 )
@@ -288,186 +351,15 @@ done
 
 echo "--- Flatpak apps installed ---"
 
-# --- Setup ~/.bashrc.d config files ---
-USER_HOME=$(eval echo ~$SUDO_USER)
+# --- Link repository-managed Bash and application configs ---
 BASHRC_D="$USER_HOME/.bashrc.d"
+for bashrc_file in welcome customize aliases tmux; do
+    link_bashrc_file "$bashrc_file" || exit 1
+done
 
-echo "--- Setting up $BASHRC_D config files ---"
-run_cmd mkdir -p "$BASHRC_D"
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $BASHRC_D/welcome"
-else
-    cat > "$BASHRC_D/welcome" << 'EOF'
-# echo -e "\e[1;33mTo update, use command \"update-all\"\e[0m"
-sleep 0.5
-clear
-EOF
-fi
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $BASHRC_D/customize"
-else
-    cat > "$BASHRC_D/customize" << 'EOF'
-eval "$(fzf --bash)"
-eval "$(oh-my-posh init bash --config ~/.config/ohmyposh/theme.omp.json)"
-EOF
-fi
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $BASHRC_D/aliases"
-else
-    cat > "$BASHRC_D/aliases" << EOF
-alias update-all="$UPDATE_CMD"
-alias ff="fastfetch -c ~/.config/fastfetch/12.jsonc"
-alias la="ls -A"
-alias ll="ls -lA"
-alias clipboard="xclip -selection clipboard"
-alias vim="nvim"
-alias ag="antigravity"
-alias cat="bat --theme Dracula"
-# git aliases
-alias gs="git status"
-alias gc="git commit -m"
-alias gitinfo="git config user.name mmalabanan && git config user.email mmalaban@hotmail.com"
-alias lg="lazygit"
-alias mkdir="mkdir -p"
-
-EOF
-fi
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $BASHRC_D/tmux"
-else
-    cat > "$BASHRC_D/tmux" << 'EOF'
-tmux new -s startup
-EOF
-fi
-
-run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$BASHRC_D"
-echo "--- $BASHRC_D config files created ---"
-
-# --- Setup ~/.config/fastfetch config ---
-FASTFETCH_DIR="$USER_HOME/.config/fastfetch"
-
-echo "--- Setting up $FASTFETCH_DIR config ---"
-run_cmd mkdir -p "$FASTFETCH_DIR"
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $FASTFETCH_DIR/12.jsonc"
-else
-    cat > "$FASTFETCH_DIR/12.jsonc" << 'EOF'
-{
-    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
-    "logo": {
-        "type": "none"
-    },
-    "display": {
-        "separator": "->   ",
-        "color": {
-            "separator": "1"
-        }
-    },
-    "modules": [
-        {
-            "type": "title",
-            "format": "                                {6}{7}{8}"
-        },
-        "break",
-        {
-            "type": "custom",
-            "format": "┌───────────────────────────── {#1}System Information{#} ─────────────────────────────┐"
-        },
-        "break",
-        {
-            "key": "     OS           ",
-            "keyColor": "red",
-            "type": "os"
-        },
-        {
-            "key": "    󰌢 Machine      ",
-            "keyColor": "green",
-            "type": "host"
-        },
-        {
-            "key": "     Kernel       ",
-            "keyColor": "magenta",
-            "type": "kernel"
-        },
-        {
-            "key": "    󰅐 Uptime       ",
-            "keyColor": "red",
-            "type": "uptime"
-        },
-        {
-            "key": "     Packages     ",
-            "keyColor": "cyan",
-            "type": "packages",
-        },
-        {
-            "key": "    󰍹 Resolution   ",
-            "keyColor": "yellow",
-            "type": "display",
-            "compactType": "original-with-refresh-rate"
-        },
-        {
-            "key": "     WM           ",
-            "keyColor": "blue",
-            "type": "wm"
-        },
-        {
-            "key": "     DE           ",
-            "keyColor": "green",
-            "type": "de"
-        },
-        {
-            "key": "     Shell        ",
-            "keyColor": "cyan",
-            "type": "shell"
-        },
-        {
-            "key": "     Terminal     ",
-            "keyColor": "red",
-            "type": "terminal"
-        },
-        {
-            "key": "    󰻠 CPU          ",
-            "keyColor": "yellow",
-            "type": "cpu"
-        },
-        {
-            "key": "    󰍛 GPU          ",
-            "keyColor": "blue",
-            "type": "gpu"
-        },
-        {
-            "key": "     Disk         ",
-            "keyColor": "green",
-            "type": "disk"
-        },
-        {
-            "key": "    󰑭 Memory       ",
-            "keyColor": "magenta",
-            "type": "memory"
-        },
-        "break",
-        {
-            "type": "custom",
-            "format": "└──────────────────────────────────────────────────────────────────────────────┘"
-        },
-        "break",
-        {
-            "type": "colors",
-            "paddingLeft": 34,
-            "symbol": "circle"
-        }
-    ]
-}
-EOF
-fi
-
-run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$FASTFETCH_DIR"
-echo "--- $FASTFETCH_DIR config created ---"
+for config_name in alacritty fastfetch ohmyposh tmux; do
+    link_config "$config_name" || exit 1
+done
 
 # --- Install Meslo Nerd Font ---
 FONT_DIR="$USER_HOME/.local/share/fonts"
@@ -486,158 +378,6 @@ else
     echo "--- Meslo Nerd Font installed ---"
 fi
 
-# --- Setup ~/.config/tmux config ---
-TMUX_DIR="$USER_HOME/.config/tmux"
-
-echo "--- Setting up $TMUX_DIR config ---"
-run_cmd mkdir -p "$TMUX_DIR"
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $TMUX_DIR/tmux.conf"
-else
-    cat > "$TMUX_DIR/tmux.conf" << 'EOF'
-# default bind key is ctrl+b
-
-# reloads the tmux configuration file
-bind r source-file ~/.config/tmux/tmux.conf \; display-message "~/.config/tmux/tmux.conf reloaded"
-
-# General
-set -g set-clipboard on         # Use system clipboard
-set -g detach-on-destroy off    # Don't exit from tmux when closing a session
-set -g history-limit 1000000    # Increase history size (from 2,000)
-set -g mouse on                 # Enable mouse support
-set -g allow-passthrough on     # Allow programs in the pane to bypass tmux (e.g. for image preview)
-
-# puts the status bar on top
-set -g status-position top
-
-# pop-up window - lazygit
-bind C-g display-popup -d "#{pane_current_path}" -w 80% -h 80% -E "lazygit"
-EOF
-fi
-
-run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$TMUX_DIR"
-echo "--- $TMUX_DIR config created ---"
-
-# --- Setup ~/.config/ohmyposh theme ---
-OMP_DIR="$USER_HOME/.config/ohmyposh"
-
-echo "--- Setting up $OMP_DIR config ---"
-run_cmd mkdir -p "$OMP_DIR"
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $OMP_DIR/theme.omp.json"
-else
-    cat > "$OMP_DIR/theme.omp.json" << 'EOF'
-{
-  "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
-  "palette": {
-    "os": "#ACB0BE",
-    "blue":  "#8AADF4"
-  },
-  "blocks": [
-    {
-      "alignment": "left",
-      "segments": [
-         {
-          "foreground": "p:os",
-          "style": "plain",
-          "template": "{{.Icon}} ",
-          "type": "os"
-        },
-        {
-          "foreground": "p:blue",
-          "style": "plain",
-          "template": "{{ .UserName }}@{{ .HostName }} ",
-          "type": "session"
-        },
-        {
-          "foreground": "#56B6C2",
-          "options": {
-            "home_icon": "~",
-            "style": "agnoster_short"
-          },
-          "style": "plain",
-          "template": "{{ .Path }}",
-          "type": "path"
-        },
-        {
-          "foreground": "#D0666F",
-          "options": {
-            "branch_icon": "\ue725 ",
-            "cherry_pick_icon": "\ue29b ",
-            "commit_icon": "\uf417 ",
-            "fetch_status": false,
-            "fetch_upstream_icon": false,
-            "merge_icon": "\ue727 ",
-            "no_commits_icon": "\uf0c3 ",
-            "rebase_icon": "\ue728 ",
-            "revert_icon": "\uf0e2 ",
-            "tag_icon": "\uf412 "
-          },
-          "template": " <p:blue>(</>{{ .HEAD }}<p:blue>)</> ",
-          "style": "plain",
-          "type": "git"
-        }
-      ],
-      "type": "prompt"
-    },
-    {
-      "alignment": "left",
-      "newline": true,
-      "segments": [
-        {
-          "foreground": "#98C379",
-          "style": "plain",
-          "template": "  \u279c",
-          "type": "text"
-        }
-      ],
-      "type": "prompt"
-    }
-  ],
-  "final_space": true,
-  "version": 4
-}
-EOF
-fi
-
-run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$OMP_DIR"
-
-# --- Setup ~/.config/alacritty theme ---
-ALACRITTY_DIR="$USER_HOME/.config/alacritty"
-
-echo "--- Setting up $ALACRITTY_DIR config ---"
-run_cmd mkdir -p "$ALACRITTY_DIR"
-
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] Would create file: $ALACRITTY_DIR/alacritty.toml"
-else
-    cat > "$ALACRITTY_DIR/alacritty.toml" << 'EOF'
-[font]
-size = 15
-
-[general]
-import = ["/home/mmalabanan/.config/alacritty/themes/themes/catppuccin_macchiato.toml"]
-
-[cursor]
-style = { shape = "Block", blinking = "On"}
-
-[window]
-opacity = 0.95
-title = "terminal - Alacritty"
-dimensions = { columns = 155, lines = 30 }
-padding = { x = 6, y =6 }
-
-[keyboard]
-bindings = [
-    { key = "ArrowUp", mods = "Shift", mode = "~Alt", action = "ScrollHalfPageUp" },
-    { key = "ArrowDown", mods = "Shift", mode = "~Alt", action = "ScrollHalfPageDown" }
-]
-
-EOF
-fi
-
-run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$ALACRITTY_DIR"
+# Config directories are linked from the repository above.
 
 echo "--- $ALACRITTY_DIR config created ---"

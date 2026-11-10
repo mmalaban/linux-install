@@ -1,0 +1,20 @@
+[font]
+size = 17
+
+[general]
+import = ["/home/mmalabanan/.config/alacritty/themes/themes/catppuccin_macchiato.toml"]
+
+[cursor]
+style = { shape = "Block", blinking = "On"}
+
+[window]
+opacity = 0.95
+title = "terminal - Alacritty"
+dimensions = { columns = 120, lines = 28 }
+padding = { x = 6, y =6 }
+
+[keyboard]
+bindings = [
+    { key = "ArrowUp", mods = "Shift", mode = "~Alt", action = "ScrollHalfPageUp" },
+    { key = "ArrowDown", mods = "Shift", mode = "~Alt", action = "ScrollHalfPageDown" }
+]
