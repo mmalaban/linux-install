@@ -202,7 +202,6 @@ apps=(
     "uv"
     "valgrind"
     "xclip"
-    "xorg-x11-drv-nvidia-cuda"
     "7zip"
     "ffmpeg"
     "file"
@@ -266,6 +265,26 @@ for app in "${apps[@]}"; do
         run_cmd "${INSTALL_CMD[@]}" "$app"
     fi
 done
+
+nvidia_gpu=false
+for vendor_file in /sys/bus/pci/devices/*/vendor; do
+    [[ -r "$vendor_file" ]] || continue
+    if [[ "$(<"$vendor_file")" == "0x10de" ]]; then
+        nvidia_gpu=true
+        break
+    fi
+done
+
+if [ "$nvidia_gpu" = true ]; then
+    if rpm -q --quiet xorg-x11-drv-nvidia-cuda; then
+        echo "[SKIP] 'xorg-x11-drv-nvidia-cuda' is already installed."
+    else
+        echo "[INSTALLING] 'xorg-x11-drv-nvidia-cuda' (NVIDIA GPU detected)..."
+        run_cmd "${INSTALL_CMD[@]}" xorg-x11-drv-nvidia-cuda
+    fi
+else
+    echo "[SKIP] 'xorg-x11-drv-nvidia-cuda' (no NVIDIA GPU detected)."
+fi
 
 # Install LaTeX dependencies only when explicitly requested.
 for latex_package in "${latex_packages[@]}"; do
