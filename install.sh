@@ -142,7 +142,7 @@ INSTALL_CMD="dnf install -y"
 UPDATE_CMD="sudo dnf update -y && flatpak update -y"
 
 apps=(
-    "alacritty"
+    "ghostty"
     "autoconf"
     "automake"
     "bat"
@@ -194,6 +194,17 @@ apps=(
     "valgrind"
     "xclip"
     "xorg-x11-drv-nvidia-cuda"
+    "7zip"
+    "ffmpeg"
+    "file"
+    "fd-find"
+    "ImageMagick"
+    "jq"
+    "poppler-utils"
+    "resvg"
+    "ripgrep"
+    "zoxide"
+    "yazi"
 )
 
 if [ "$LATEX_INSTALL" = "full" ]; then
@@ -230,6 +241,9 @@ else
     fi
 fi
 
+
+# Yazi is provided through the COPR documented by its installation guide.
+run_cmd dnf copr enable -y lihaohong/yazi
 # Iterate through the app list
 for app in "${apps[@]}"; do
     if command -v "$app" &> /dev/null; then
@@ -357,7 +371,7 @@ for bashrc_file in welcome customize aliases tmux; do
     link_bashrc_file "$bashrc_file" || exit 1
 done
 
-for config_name in alacritty fastfetch ohmyposh tmux; do
+for config_name in fastfetch ohmyposh tmux; do
     link_config "$config_name" || exit 1
 done
 
@@ -380,4 +394,3 @@ fi
 
 # Config directories are linked from the repository above.
 
-echo "--- $ALACRITTY_DIR config created ---"
