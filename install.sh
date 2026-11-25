@@ -156,7 +156,6 @@ apps=(
     "autoconf"
     "automake"
     "bat"
-    "bat-extras"
     "bison"
     "btop"
     "byacc"
@@ -237,6 +236,12 @@ else
     echo "[INSTALLING] 'lazygit' via COPR..."
     run_cmd dnf copr enable -y dejan/lazygit
     run_cmd dnf install -y lazygit
+fi
+
+# bat-extras is published for Fedora through its upstream-listed COPR.
+if ! rpm -q --quiet bat-extras; then
+    run_cmd dnf copr enable -y awood/bat-extras
+    run_cmd dnf install -y bat-extras
 fi
 
 # Install Tailscale via official install script
