@@ -1,4 +1,5 @@
 #!/bin/bash
+set -Eeuo pipefail
 
 if [[ $EUID -ne 0 ]]; then
    echo "Error: This script must be run with sudo: \"sudo $0\""
@@ -64,7 +65,9 @@ fi
 
 run_cmd() {
     if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] $*"
+        printf '[DRY RUN]'
+        printf ' %q' "$@"
+        printf '\n'
     else
         "$@"
     fi
@@ -117,20 +120,12 @@ link_path() {
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 REPO_DIR="$SCRIPT_DIR"
-if [[ -n "$SUDO_USER" ]]; then
-    USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
-else
-    USER_HOME="$(getent passwd root | cut -d: -f6)"
-fi
+TARGET_USER="${SUDO_USER:-root}"
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 if [[ -z "$USER_HOME" ]]; then
     echo "Error: Could not determine target user's home directory." >&2
     exit 1
 fi
-
-# --- Setup repo for VS Code ----
-sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc &&
-echo -e "[code]\nname=Visual Studio Code\nbaseurl=https://packages.microsoft.com/yumrepos/vscode\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\ngpgkey=https://packages.microsoft.com/keys/microsoft.asc" | sudo tee /etc/yum.repos.d/vscode.repo > /dev/null
-
 
 # Fedora package manager setup
 if ! command -v dnf &> /dev/null; then
@@ -138,8 +133,23 @@ if ! command -v dnf &> /dev/null; then
     exit 1
 fi
 
-INSTALL_CMD="dnf install -y"
-UPDATE_CMD="sudo dnf update -y && flatpak update -y"
+# --- Setup repo for VS Code ----
+run_cmd rpm --import https://packages.microsoft.com/keys/microsoft.asc
+VSCODE_REPO="[code]
+name=Visual Studio Code
+baseurl=https://packages.microsoft.com/yumrepos/vscode
+enabled=1
+autorefresh=1
+type=rpm-md
+gpgcheck=1
+gpgkey=https://packages.microsoft.com/keys/microsoft.asc"
+if [ "$DRY_RUN" = true ]; then
+    echo "[DRY RUN] write /etc/yum.repos.d/vscode.repo"
+else
+    printf '%s\n' "$VSCODE_REPO" > /etc/yum.repos.d/vscode.repo
+fi
+
+INSTALL_CMD=(dnf install -y)
 
 apps=(
     "ghostty"
@@ -234,85 +244,60 @@ if command -v tailscale &> /dev/null; then
     echo "[SKIP] 'tailscale' is already installed."
 else
     echo "[INSTALLING] 'tailscale' via official install script..."
-    if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] curl -fsSL https://tailscale.com/install.sh | sh"
-    else
-        curl -fsSL https://tailscale.com/install.sh | sh
-    fi
+    run_cmd bash -o pipefail -c 'curl -fsSL https://tailscale.com/install.sh | sh'
 fi
 
+# Fedora hosts Yazi in the COPR listed by its installation guide.
+if ! rpm -q --quiet yazi; then
+    run_cmd dnf copr enable -y lihaohong/yazi
+fi
 
-# Yazi is provided through the COPR documented by its installation guide.
-run_cmd dnf copr enable -y lihaohong/yazi
-# Iterate through the app list
+# Query installed RPMs by package name; executable names often differ.
 for app in "${apps[@]}"; do
-    if command -v "$app" &> /dev/null; then
+    if rpm -q --quiet "$app"; then
         echo "[SKIP] '$app' is already installed."
     else
         echo "[INSTALLING] '$app'..."
-        run_cmd $INSTALL_CMD "$app"
+        run_cmd "${INSTALL_CMD[@]}" "$app"
     fi
 done
 
 # Install LaTeX dependencies only when explicitly requested.
 for latex_package in "${latex_packages[@]}"; do
     echo "[INSTALLING] '$latex_package'..."
-    run_cmd $INSTALL_CMD "$latex_package"
+    run_cmd "${INSTALL_CMD[@]}" "$latex_package"
 done
 
-# Install Claude Code via npm (requires Node.js and npm)
-if command -v claude &> /dev/null; then
-    echo "[SKIP] 'claude' (Claude Code) is already installed."
-else
-    echo "[INSTALLING] 'claude' (Claude Code) via npm..."
+# Install Claude Code and Codex via npm.
+if ! command -v claude &> /dev/null || ! command -v codex &> /dev/null; then
     if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-        echo "[INSTALLING] 'nodejs' and 'npm' (required for Claude Code)..."
-        run_cmd $INSTALL_CMD nodejs npm
-    fi
-    if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] npm install -g @anthropic-ai/claude-code"
-    else
-        npm install -g @anthropic-ai/claude-code
+        echo "[INSTALLING] 'nodejs' and 'npm' (required for Claude Code and Codex)..."
+        run_cmd "${INSTALL_CMD[@]}" nodejs npm
     fi
 fi
-
-# Install Codex via npm (requires Node.js and npm)
-if command -v codex &> /dev/null; then
-    echo "[SKIP] 'codex' is already installed."
-else
-    echo "[INSTALLING] 'codex' via npm..."
-    if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-        echo "[INSTALLING] 'nodejs' and 'npm' (required for Codex)..."
-        run_cmd $INSTALL_CMD nodejs npm
-    fi
-    if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] npm install -g @openai/codex"
-    else
-        npm install -g @openai/codex
-    fi
+if ! command -v claude &> /dev/null; then
+    run_cmd npm install -g @anthropic-ai/claude-code
+fi
+if ! command -v codex &> /dev/null; then
+    run_cmd npm install -g @openai/codex
 fi
 
-# Install Oh My Posh via official installer
+# Install Oh My Posh via official installer.
 if command -v oh-my-posh &> /dev/null; then
     echo "[SKIP] 'oh-my-posh' is already installed."
 else
-    echo "[INSTALLING] 'oh-my-posh' via official installer..."
-    if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] curl -s https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin"
-    else
-        curl -s https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin
-    fi
+    run_cmd bash -o pipefail -c 'curl -fsSL https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin'
 fi
 
 # --- Enable persistent services ---
 echo "--- Enabling persistent services ---"
 
 if command -v syncthing &>/dev/null; then
-    if systemctl is-enabled "syncthing@$SUDO_USER" &>/dev/null; then
-        echo "[SKIP] 'syncthing@$SUDO_USER' service is already enabled."
+    if systemctl is-enabled "syncthing@$TARGET_USER" &>/dev/null; then
+        echo "[SKIP] 'syncthing@$TARGET_USER' service is already enabled."
     else
-        echo "[ENABLING] 'syncthing@$SUDO_USER' service (persistent across reboots)..."
-        run_cmd systemctl enable --now "syncthing@$SUDO_USER"
+        echo "[ENABLING] 'syncthing@$TARGET_USER' service (persistent across reboots)..."
+        run_cmd systemctl enable --now "syncthing@$TARGET_USER"
     fi
 fi
 
@@ -320,7 +305,6 @@ if command -v tailscale &>/dev/null; then
     if systemctl is-enabled tailscaled &>/dev/null; then
         echo "[SKIP] 'tailscaled' service is already enabled."
     else
-        echo "[ENABLING] 'tailscaled' service (persistent across reboots)..."
         run_cmd systemctl enable --now tailscaled
     fi
 fi
@@ -328,18 +312,9 @@ fi
 echo "--- Installation complete ---"
 
 # --- Install Flatpak apps ---
-echo "--- Setting up Flatpak ---"
-
 if ! command -v flatpak &> /dev/null; then
     echo "[INSTALLING] 'flatpak'..."
-    run_cmd $INSTALL_CMD flatpak
-fi
-
-if flatpak remotes | grep -q "^flathub"; then
-    echo "[SKIP] Flathub remote is already configured."
-else
-    echo "[ADDING] Flathub remote..."
-    run_cmd flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    run_cmd "${INSTALL_CMD[@]}" flatpak
 fi
 
 flatpak_apps=(
@@ -354,19 +329,27 @@ flatpak_apps=(
     "org.telegram.desktop"
 )
 
-for flatpak_app in "${flatpak_apps[@]}"; do
-    if flatpak list --app | grep -q "^$flatpak_app"; then
-        echo "[SKIP] '$flatpak_app' is already installed."
-    else
-        echo "[INSTALLING] '$flatpak_app' via Flatpak..."
-        run_cmd flatpak install -y flathub "$flatpak_app"
+if [ "$DRY_RUN" = true ]; then
+    echo "[DRY RUN] flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+    for flatpak_app in "${flatpak_apps[@]}"; do
+        echo "[DRY RUN] flatpak install -y flathub $flatpak_app"
+    done
+else
+    if ! flatpak remotes | grep "^flathub" >/dev/null; then
+        run_cmd flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     fi
-done
+    for flatpak_app in "${flatpak_apps[@]}"; do
+        if flatpak list --app | grep "^$flatpak_app" >/dev/null; then
+            echo "[SKIP] '$flatpak_app' is already installed."
+        else
+            run_cmd flatpak install -y flathub "$flatpak_app"
+        fi
+    done
+fi
 
 echo "--- Flatpak apps installed ---"
 
 # --- Link repository-managed Bash and application configs ---
-BASHRC_D="$USER_HOME/.bashrc.d"
 for bashrc_file in welcome customize aliases tmux; do
     link_bashrc_file "$bashrc_file" || exit 1
 done
@@ -379,18 +362,18 @@ done
 FONT_DIR="$USER_HOME/.local/share/fonts"
 
 echo "--- Installing Meslo Nerd Font ---"
-if fc-list | grep -qi "meslo"; then
+if fc-list | grep -i "meslo" >/dev/null; then
     echo "[SKIP] Meslo Nerd Font is already installed."
+elif [ "$DRY_RUN" = true ]; then
+    echo "[DRY RUN] download and install Meslo Nerd Font in $FONT_DIR"
 else
     run_cmd mkdir -p "$FONT_DIR"
     TEMP_ZIP=$(mktemp /tmp/MesloNF.XXXXXX.zip)
-    run_cmd curl -Lo "$TEMP_ZIP" "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Meslo.zip"
+    trap 'rm -f "$TEMP_ZIP"' EXIT
+    run_cmd curl -fLo "$TEMP_ZIP" "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Meslo.zip"
     run_cmd unzip -o "$TEMP_ZIP" -d "$FONT_DIR"
-    run_cmd rm "$TEMP_ZIP"
-    run_cmd chown -R "$SUDO_USER:$SUDO_USER" "$FONT_DIR"
+    run_cmd chown -R "$TARGET_USER:$(id -gn "$TARGET_USER")" "$FONT_DIR"
     run_cmd fc-cache -fv
     echo "--- Meslo Nerd Font installed ---"
 fi
-
-# Config directories are linked from the repository above.
 
