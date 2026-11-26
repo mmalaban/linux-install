@@ -76,7 +76,8 @@ run_cmd() {
 link_config() {
     local name="$1"
     local source="$REPO_DIR/config/$name"
-    local destination="$USER_HOME/.config/$name"
+    # sudo must preserve XDG_CONFIG_HOME to use the caller's custom config directory.
+    local destination="${XDG_CONFIG_HOME:-$USER_HOME/.config}/$name"
     link_path "$source" "$destination" directory
 }
 
@@ -152,7 +153,6 @@ fi
 INSTALL_CMD=(dnf install -y)
 
 apps=(
-    "ghostty"
     "autoconf"
     "automake"
     "bat"
@@ -174,6 +174,7 @@ apps=(
     "gcc-c++"
     "gettext"
     "git-lfs"
+    "ghostty"
     "gperf"
     "indent"
     "libheif-tools"
@@ -378,7 +379,7 @@ for bashrc_file in welcome customize aliases tmux; do
     link_bashrc_file "$bashrc_file" || exit 1
 done
 
-for config_name in fastfetch ohmyposh tmux; do
+for config_name in fastfetch ohmyposh tmux ghostty; do
     link_config "$config_name" || exit 1
 done
 
