@@ -265,7 +265,7 @@ fi
 
 # Query installed RPMs by package name; executable names often differ.
 for app in "${apps[@]}"; do
-    if rpm -q --quiet "$app"; then
+    if { [[ "$app" == "ffmpeg" ]] && command -v ffmpeg &>/dev/null; } || rpm -q --quiet "$app"; then
         echo "[SKIP] '$app' is already installed."
     else
         echo "[INSTALLING] '$app'..."
