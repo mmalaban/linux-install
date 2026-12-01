@@ -176,12 +176,12 @@ apps=(
     "git-lfs"
     "ghostty"
     "gperf"
+    "helix"
     "indent"
     "libheif-tools"
     "libtool"
     "libusb1-devel"
     "ltrace"
-    "neovim"
     "ninja-build"
     "patch"
     "patchutils"
@@ -379,7 +379,7 @@ for bashrc_file in welcome customize aliases tmux; do
     link_bashrc_file "$bashrc_file" || exit 1
 done
 
-for config_name in fastfetch ohmyposh tmux ghostty; do
+for config_name in fastfetch ohmyposh tmux ghostty helix; do
     link_config "$config_name" || exit 1
 done
 
