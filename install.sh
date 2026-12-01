@@ -81,6 +81,12 @@ link_config() {
     link_path "$source" "$destination" directory
 }
 
+link_gitconfig() {
+    local source="$REPO_DIR/config/git/.gitconfig"
+    local destination="$USER_HOME/.gitconfig"
+    link_path "$source" "$destination" file
+}
+
 link_bashrc_file() {
     local name="$1"
     local source="$REPO_DIR/config/bashrc.d/$name"
@@ -382,6 +388,8 @@ done
 for config_name in fastfetch ohmyposh tmux ghostty helix; do
     link_config "$config_name" || exit 1
 done
+
+link_gitconfig || exit 1
 
 # --- Install Meslo Nerd Font ---
 FONT_DIR="$USER_HOME/.local/share/fonts"
