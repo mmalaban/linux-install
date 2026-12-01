@@ -395,7 +395,7 @@ link_gitconfig || exit 1
 FONT_DIR="$USER_HOME/.local/share/fonts"
 
 echo "--- Installing Meslo Nerd Font ---"
-if fc-list | grep -i "meslo" >/dev/null; then
+if compgen -G "$FONT_DIR/Meslo*.*tf" >/dev/null; then
     echo "[SKIP] Meslo Nerd Font is already installed."
 elif [ "$DRY_RUN" = true ]; then
     echo "[DRY RUN] download and install Meslo Nerd Font in $FONT_DIR"
