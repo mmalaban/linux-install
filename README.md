@@ -35,6 +35,14 @@ LaTeX is skipped unless one of its options is supplied. The two LaTeX options ar
 
 The script imports the Microsoft package signing key and configures the VS Code repository, installs RPM and Flatpak packages when absent, and performs additional installation steps for selected tools (including lazygit, bat-extras, Tailscale, Yazi, Claude Code, Codex, and Oh My Posh). NVIDIA's CUDA driver package is installed only when an NVIDIA GPU is detected. Syncthing and Tailscale services are enabled when their commands are available. The script also installs Meslo Nerd Font if it is not already present.
 
+## Installation failures
+
+Failures in individual package, service, and Flatpak installation steps are recorded and the installer continues with other independent steps. Flatpak is installed before the Flathub remote and Flatpak apps; if Flatpak is unavailable after its install attempt, the Flatpak apps are skipped.
+
+At the end, the script prints a failure summary and writes failed operation names and commands to `/var/log/linux-install-errors-<timestamp>.log`. It exits with a nonzero status if any tracked installation step failed. Command output is not copied into the log.
+
+Failures while linking configurations or installing Meslo Nerd Font are not collected in this log and can still stop the script.
+
 ## Repository layout
 
 - `install.sh` — Fedora setup and configuration-linking script.

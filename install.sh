@@ -63,6 +63,9 @@ if [[ $# -gt 0 ]]; then
     exit 1
 fi
 
+failures=()
+ERROR_LOG="/var/log/linux-install-errors-$(date +%Y%m%d-%H%M%S).log"
+
 run_cmd() {
     if [ "$DRY_RUN" = true ]; then
         printf '[DRY RUN]'
@@ -71,6 +74,33 @@ run_cmd() {
     else
         "$@"
     fi
+}
+
+install_attempt() {
+    local label="$1"
+    shift
+    echo "[INSTALLING] $label..."
+    if ! run_cmd "$@"; then
+        local message="$label failed (command: $*)"
+        echo "[ERROR] $message" >&2
+        failures+=("$message")
+        if [ "$DRY_RUN" != true ]; then
+            printf '%s\n' "$message" >> "$ERROR_LOG"
+        fi
+    fi
+}
+
+report_failures() {
+    if ((${#failures[@]})); then
+        echo "--- Installation completed with ${#failures[@]} failure(s) ---"
+        printf ' - %s\n' "${failures[@]}"
+        if [ "$DRY_RUN" != true ]; then
+            echo "Failure log: $ERROR_LOG"
+        fi
+        return 1
+    fi
+    echo "--- Installation completed successfully ---"
+    return 0
 }
 
 link_config() {
@@ -235,41 +265,34 @@ fi
 
 echo "--- Detected Fedora system ---"
 
-# Install lazygit
+# Install apps provided by COPR or upstream installers.
 if command -v lazygit &> /dev/null; then
     echo "[SKIP] 'lazygit' is already installed."
 else
-    echo "[INSTALLING] 'lazygit' via COPR..."
-    run_cmd dnf copr enable -y dejan/lazygit
-    run_cmd dnf install -y lazygit
+    install_attempt "lazygit COPR" dnf copr enable -y dejan/lazygit
+    install_attempt "lazygit" dnf install -y lazygit
 fi
 
-# bat-extras is published for Fedora through its upstream-listed COPR.
 if ! rpm -q --quiet bat-extras; then
-    run_cmd dnf copr enable -y awood/bat-extras
-    run_cmd dnf install -y bat-extras
+    install_attempt "bat-extras COPR" dnf copr enable -y awood/bat-extras
+    install_attempt "bat-extras" dnf install -y bat-extras
 fi
 
-# Install Tailscale via official install script
 if command -v tailscale &> /dev/null; then
     echo "[SKIP] 'tailscale' is already installed."
 else
-    echo "[INSTALLING] 'tailscale' via official install script..."
-    run_cmd bash -o pipefail -c 'curl -fsSL https://tailscale.com/install.sh | sh'
+    install_attempt "Tailscale" bash -o pipefail -c 'curl -fsSL https://tailscale.com/install.sh | sh'
 fi
 
-# Fedora hosts Yazi in the COPR listed by its installation guide.
 if ! rpm -q --quiet yazi; then
-    run_cmd dnf copr enable -y lihaohong/yazi
+    install_attempt "Yazi COPR" dnf copr enable -y lihaohong/yazi
 fi
 
-# Query installed RPMs by package name; executable names often differ.
 for app in "${apps[@]}"; do
     if rpm -q --quiet "$app"; then
         echo "[SKIP] '$app' is already installed."
     else
-        echo "[INSTALLING] '$app'..."
-        run_cmd "${INSTALL_CMD[@]}" "$app"
+        install_attempt "$app" "${INSTALL_CMD[@]}" "$app"
     fi
 done
 
@@ -286,49 +309,42 @@ if [ "$nvidia_gpu" = true ]; then
     if rpm -q --quiet xorg-x11-drv-nvidia-cuda; then
         echo "[SKIP] 'xorg-x11-drv-nvidia-cuda' is already installed."
     else
-        echo "[INSTALLING] 'xorg-x11-drv-nvidia-cuda' (NVIDIA GPU detected)..."
-        run_cmd "${INSTALL_CMD[@]}" xorg-x11-drv-nvidia-cuda
+        install_attempt "NVIDIA CUDA driver" "${INSTALL_CMD[@]}" xorg-x11-drv-nvidia-cuda
     fi
 else
     echo "[SKIP] 'xorg-x11-drv-nvidia-cuda' (no NVIDIA GPU detected)."
 fi
 
-# Install LaTeX dependencies only when explicitly requested.
 for latex_package in "${latex_packages[@]}"; do
-    echo "[INSTALLING] '$latex_package'..."
-    run_cmd "${INSTALL_CMD[@]}" "$latex_package"
+    install_attempt "$latex_package" "${INSTALL_CMD[@]}" "$latex_package"
 done
 
-# Install Claude Code and Codex via npm.
 if ! command -v claude &> /dev/null || ! command -v codex &> /dev/null; then
     if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-        echo "[INSTALLING] 'nodejs' and 'npm' (required for Claude Code and Codex)..."
-        run_cmd "${INSTALL_CMD[@]}" nodejs npm
+        install_attempt "Node.js and npm" "${INSTALL_CMD[@]}" nodejs npm
     fi
 fi
-if ! command -v claude &> /dev/null; then
-    run_cmd npm install -g @anthropic-ai/claude-code
-fi
-if ! command -v codex &> /dev/null; then
-    run_cmd npm install -g @openai/codex
+if command -v npm &> /dev/null; then
+    if ! command -v claude &> /dev/null; then
+        install_attempt "Claude Code" npm install -g @anthropic-ai/claude-code
+    fi
+    if ! command -v codex &> /dev/null; then
+        install_attempt "Codex" npm install -g @openai/codex
+    fi
 fi
 
-# Install Oh My Posh via official installer.
 if command -v oh-my-posh &> /dev/null; then
     echo "[SKIP] 'oh-my-posh' is already installed."
 else
-    run_cmd bash -o pipefail -c 'curl -fsSL https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin'
+    install_attempt "Oh My Posh" bash -o pipefail -c 'curl -fsSL https://ohmyposh.dev/install.sh | bash -s -- -d /usr/local/bin'
 fi
 
 # --- Enable persistent services ---
-echo "--- Enabling persistent services ---"
-
 if command -v syncthing &>/dev/null; then
     if systemctl is-enabled "syncthing@$TARGET_USER" &>/dev/null; then
         echo "[SKIP] 'syncthing@$TARGET_USER' service is already enabled."
     else
-        echo "[ENABLING] 'syncthing@$TARGET_USER' service (persistent across reboots)..."
-        run_cmd systemctl enable --now "syncthing@$TARGET_USER"
+        install_attempt "Syncthing service" systemctl enable --now "syncthing@$TARGET_USER"
     fi
 fi
 
@@ -336,18 +352,12 @@ if command -v tailscale &>/dev/null; then
     if systemctl is-enabled tailscaled &>/dev/null; then
         echo "[SKIP] 'tailscaled' service is already enabled."
     else
-        run_cmd systemctl enable --now tailscaled
+        install_attempt "Tailscale service" systemctl enable --now tailscaled
     fi
 fi
 
-echo "--- Installation complete ---"
 
-# --- Install Flatpak apps ---
-if ! command -v flatpak &> /dev/null; then
-    echo "[INSTALLING] 'flatpak'..."
-    run_cmd "${INSTALL_CMD[@]}" flatpak
-fi
-
+# --- Install Flatpak and Flatpak apps ---
 flatpak_apps=(
     "com.bambulab.BambuStudio"
     "com.brave.Browser"
@@ -360,25 +370,37 @@ flatpak_apps=(
     "org.telegram.desktop"
 )
 
-if [ "$DRY_RUN" = true ]; then
-    echo "[DRY RUN] flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
-    for flatpak_app in "${flatpak_apps[@]}"; do
-        echo "[DRY RUN] flatpak install -y flathub $flatpak_app"
-    done
-else
-    if ! flatpak remotes | grep "^flathub" >/dev/null; then
-        run_cmd flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak_ready=true
+if ! command -v flatpak &> /dev/null; then
+    install_attempt "Flatpak prerequisite" "${INSTALL_CMD[@]}" flatpak
+    if [ "$DRY_RUN" = true ]; then
+        flatpak_ready=true
+    else
+        command -v flatpak &> /dev/null || flatpak_ready=false
     fi
-    for flatpak_app in "${flatpak_apps[@]}"; do
-        if flatpak list --app | grep "^$flatpak_app" >/dev/null; then
-            echo "[SKIP] '$flatpak_app' is already installed."
-        else
-            run_cmd flatpak install -y flathub "$flatpak_app"
-        fi
-    done
 fi
 
-echo "--- Flatpak apps installed ---"
+if [ "$flatpak_ready" = true ]; then
+    if [ "$DRY_RUN" = true ]; then
+        echo "[DRY RUN] flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+        for flatpak_app in "${flatpak_apps[@]}"; do
+            echo "[DRY RUN] flatpak install -y flathub $flatpak_app"
+        done
+    else
+        if ! flatpak remotes | grep "^flathub" >/dev/null; then
+            install_attempt "Flathub remote" flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        fi
+        for flatpak_app in "${flatpak_apps[@]}"; do
+            if flatpak list --app | grep -F "$flatpak_app" >/dev/null; then
+                echo "[SKIP] '$flatpak_app' is already installed."
+            else
+                install_attempt "$flatpak_app" flatpak install -y flathub "$flatpak_app"
+            fi
+        done
+    fi
+else
+    echo "[SKIP] Flatpak apps because Flatpak installation failed." >&2
+fi
 
 # --- Link repository-managed Bash and application configs ---
 for bashrc_file in welcome customize aliases tmux; do
@@ -409,4 +431,5 @@ else
     run_cmd fc-cache -fv
     echo "--- Meslo Nerd Font installed ---"
 fi
+report_failures
 
