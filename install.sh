@@ -210,7 +210,7 @@ apps=(
     "valgrind"
     "xclip"
     "7zip"
-    "ffmpeg"
+    "ffmpeg-free"
     "file"
     "fd-find"
     "ImageMagick"
