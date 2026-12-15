@@ -370,6 +370,23 @@ flatpak_apps=(
     "org.telegram.desktop"
 )
 
+install_affine() {
+    local release asset_url bundle
+    release="$(curl -fsSL https://api.github.com/repos/toeverything/AFFiNE/releases/latest)" || return 1
+    asset_url="$(jq -er '
+        .assets[]
+        | select(.name | test("^affine-.*-stable-linux-x64\\.flatpak$"))
+        | .browser_download_url
+    ' <<< "$release")" || return 1
+    bundle="$(mktemp --suffix=.flatpak)" || return 1
+    if curl -fL "$asset_url" -o "$bundle" && flatpak install --user -y "$bundle"; then
+        rm -f "$bundle"
+    else
+        rm -f "$bundle"
+        return 1
+    fi
+}
+
 flatpak_ready=true
 if ! command -v flatpak &> /dev/null; then
     install_attempt "Flatpak prerequisite" "${INSTALL_CMD[@]}" flatpak
@@ -381,22 +398,31 @@ if ! command -v flatpak &> /dev/null; then
 fi
 
 if [ "$flatpak_ready" = true ]; then
-    if [ "$DRY_RUN" = true ]; then
-        echo "[DRY RUN] flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
-        for flatpak_app in "${flatpak_apps[@]}"; do
-            echo "[DRY RUN] flatpak install -y flathub $flatpak_app"
-        done
-    else
-        if ! flatpak remotes | grep "^flathub" >/dev/null; then
+    if ! flatpak remotes | grep -q "^flathub"; then
+        if [ "$DRY_RUN" = true ]; then
+            echo "[DRY RUN] flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+        else
             install_attempt "Flathub remote" flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
         fi
-        for flatpak_app in "${flatpak_apps[@]}"; do
-            if flatpak list --app | grep -F "$flatpak_app" >/dev/null; then
-                echo "[SKIP] '$flatpak_app' is already installed."
-            else
-                install_attempt "$flatpak_app" flatpak install -y flathub "$flatpak_app"
-            fi
-        done
+    fi
+
+    installed_flatpaks="$(flatpak list --app --columns=application)"
+    for flatpak_app in "${flatpak_apps[@]}"; do
+        if grep -Fxq "$flatpak_app" <<< "$installed_flatpaks"; then
+            echo "[SKIP] '$flatpak_app' is already installed."
+        elif [ "$DRY_RUN" = true ]; then
+            echo "[DRY RUN] flatpak install -y flathub $flatpak_app"
+        else
+            install_attempt "$flatpak_app" flatpak install -y flathub "$flatpak_app"
+        fi
+    done
+
+    if grep -Fxq "pro.affine.app" <<< "$installed_flatpaks"; then
+        echo "[SKIP] 'AFFiNE' is already installed."
+    elif [ "$DRY_RUN" = true ]; then
+        echo "[DRY RUN] fetch latest AFFiNE Linux x64 Flatpak from GitHub and install it with flatpak install --user"
+    else
+        install_attempt "AFFiNE latest Flatpak" install_affine
     fi
 else
     echo "[SKIP] Flatpak apps because Flatpak installation failed." >&2
